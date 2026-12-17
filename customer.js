@@ -579,6 +579,14 @@ async function submitCustomerOrder(){
     return;
   }
 
+  // 允许输入空格、- 或 +60，保存时统一成 0 开头的纯数字
+  const customerPhone = safeText($("customerPhone")?.value, 30).replace(/[\s-]/g,"").replace(/^\+?60/,"0");
+  if(!/^\d{10,11}$/.test(customerPhone)){
+    alert("请输入 10 至 11 位电话号码。\nPlease enter a 10-11 digit phone number.");
+    if($("customerPhone")) $("customerPhone").focus();
+    return;
+  }
+
   refreshCartFromProducts();
   if(!cart.length){
     alert("The selected products are no longer available.");
@@ -586,7 +594,6 @@ async function submitCustomerOrder(){
     return;
   }
 
-  const customerPhone = safeText($("customerPhone")?.value, 30);
   const orderNote = safeText($("customerOrderNote")?.value, 300);
   const orderItems = cart.map(item=>({
     productId:String(item.productId),

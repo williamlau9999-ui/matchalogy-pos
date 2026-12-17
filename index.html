@@ -45,7 +45,7 @@
   <button id="clearCartBtn">Clear Cart</button>
   <button id="cashBtn">Cash</button>
   <button id="tngBtn">TNG</button>
-  <button id="ShopeeBtn">Shopee</button>
+  <button id="ShopeeBtn">Shopee / Grab</button>
 
   <hr>
 
@@ -55,7 +55,16 @@
         <h2>QR Pending Orders</h2>
         <span id="pendingOrderCount">0</span>
       </div>
+      <button id="soundToggleBtn" type="button">🔔 提示音：开</button>
       <div id="pendingOrdersList"></div>
+    </div>
+
+    <div class="pending-orders">
+      <div class="pending-title">
+        <h2>预备中</h2>
+        <span id="preparingOrderCount" class="count-badge">0</span>
+      </div>
+      <div id="preparingOrdersList"></div>
     </div>
 
     <div class="recent-orders">
@@ -72,6 +81,7 @@
 
     <div class="daily-closing">
       <h2>📆Daily Closing</h2>
+      <button id="openDrawerBtn">开店备用金</button>
       <button id="closeDayBtn">Close Today</button>
       <button id="openMonthlyBtn">Monthly Revenue</button>
     </div>
@@ -172,7 +182,37 @@
   <div class="modifier-box">
     <div id="receiptContent"></div>
     <button id="printReceiptBtn">Print Receipt</button>
+    <button id="receiptEditBtn" class="secondary-action">Edit Order</button>
+    <button id="receiptDeleteBtn" class="secondary-action">Delete Order</button>
     <button id="closeReceiptBtn">Close</button>
+  </div>
+</div>
+
+<div id="cashModal" class="modifier-modal">
+  <div class="modifier-box cash-box">
+    <h2>现金找零</h2>
+    <div class="cash-row"><span>应收</span><strong>RM <span id="cashDue">0.00</span></strong></div>
+    <input id="cashReceived" type="number" min="0" step="0.10" inputmode="decimal" placeholder="实收金额 RM" />
+    <div id="cashQuick" class="cash-quick"></div>
+    <div class="cash-row cash-change"><span id="cashChangeLabel">找零</span><strong>RM <span id="cashChange">0.00</span></strong></div>
+    <button id="cashConfirmBtn" type="button">确认收款</button>
+    <button id="cashCancelBtn" type="button" class="secondary-action">取消</button>
+  </div>
+</div>
+
+<div id="closeDayModal" class="modifier-modal">
+  <div class="modifier-box cash-box">
+    <h2>今日结账 · 现金盘点</h2>
+    <label class="field-label" for="closeFloat">开店备用金 RM</label>
+    <input id="closeFloat" type="number" min="0" step="0.10" inputmode="decimal" />
+    <div class="cash-row"><span>今天现金收入</span><strong>RM <span id="closeCashSales">0.00</span></strong></div>
+    <div class="cash-row"><span>抽屉应有</span><strong>RM <span id="closeExpected">0.00</span></strong></div>
+    <label class="field-label" for="closeCounted">实际点到的现金 RM</label>
+    <input id="closeCounted" type="number" min="0" step="0.10" inputmode="decimal" />
+    <div class="cash-row cash-change"><span id="closeDiffLabel">差额</span><strong>RM <span id="closeDiff">0.00</span></strong></div>
+    <div id="closeStaffList" class="close-staff-list"></div>
+    <button id="closeConfirmBtn" type="button">确认结账</button>
+    <button id="closeCancelBtn" type="button" class="secondary-action">取消</button>
   </div>
 </div>
 
