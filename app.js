@@ -65,6 +65,13 @@ function toDate(value){
   return new Date(value);
 }
 
+// 数据库里仍然存 "Shopee"，旧记录和结账统计才不会断开；画面上显示 "Shopee / Grab"
+function paymentLabel(value){ return value === "Shopee" ? "Shopee / Grab" : String(value || ""); }
+function paymentValue(text){
+  const value = String(text || "").trim();
+  return ["shopee","grab","shopee / grab","shopee/grab"].includes(value.toLowerCase()) ? "Shopee" : value;
+}
+
 function money(value){ return (Number(value) || 0).toFixed(2); }
 
 function getModifierHTML(item){
@@ -577,7 +584,7 @@ if($("saveBtn")){
 // ---------- CHECKOUT ----------
 if($("clearCartBtn")){ $("clearCartBtn").addEventListener("click",()=>{ cart = []; renderCart(); }); }
 
-async function checkout(method){
+async function checkout(method,cashInfo={}){
   if(cart.length === 0){ alert("Cart empty"); return; }
   const orderNo = Date.now().toString().slice(-6);
   const orderNote = getValue("orderNote");
@@ -587,12 +594,17 @@ async function checkout(method){
 
   const orderData = { orderNo, items:cart, subtotal, discount, total, payment:method, note:orderNote, time:new Date() };
   await addDoc(collection(db,"orders"), orderData);
-  showReceipt(orderData);
+  showReceipt({ ...orderData, ...cashInfo });
   cart = []; setValue("discount",""); setValue("orderNote","");
   renderCart(); loadDashboard();
 }
 
-if($("cashBtn")){ $("cashBtn").addEventListener("click",()=>{ checkout("Cash"); }); }
+if($("cashBtn")){ $("cashBtn").addEventListener("click",()=>{
+  if(cart.length === 0){ alert("Cart empty"); return; }
+  const subtotal = cart.reduce((s,i)=> s + ((Number(i.price) || 0) * (Number(i.qty) || 0)), 0);
+  const discount = Number(getValue("discount")) || 0;
+  openCashModal(Math.max(0, subtotal - discount), info=>checkout("Cash",info));
+}); }
 if($("tngBtn")){ $("tngBtn").addEventListener("click",()=>{ checkout("TNG"); }); }
 if($("ShopeeBtn")){ $("ShopeeBtn").addEventListener("click",()=>{ checkout("Shopee"); }); }
 if($("discount")){ $("discount").addEventListener("input",()=>{ renderCart(); }); }
@@ -664,7 +676,7 @@ async function loadDashboard(){
           <div class="order-details" id="order-${docSnap.id}">
             ${itemsHTML}
             <div class="order-payment">
-              ${escapeHTML(order.payment || "")}
+              ${escapeHTML(paymentLabel(order.payment))}
               ${order.discount > 0 ? `<br>Discount: RM ${money(order.discount)}` : ""}
               ${order.note ? `<br>Note: ${escapeHTML(order.note)}` : ""}
             </div>
@@ -727,12 +739,12 @@ window.editOrder = async function(id){
 
   const discount = Number(prompt("Discount RM", order.discount || 0)) || 0;
   const total = Math.max(0, subtotal - discount);
-  const payment = prompt("Payment Method", order.payment);
+  const payment = prompt("Payment Method", paymentLabel(order.payment));
   if(payment === null) return;
   const note = prompt("Order Note", order.note || "");
   if(note === null) return;
 
-  await updateDoc(orderRef, { items, subtotal, discount, total, payment, note });
+  await updateDoc(orderRef, { items, subtotal, discount, total, payment:paymentValue(payment), note });
   loadDashboard();
 }
 
@@ -760,7 +772,8 @@ function showReceipt(order){
       <hr>
       ${order.discount > 0 ? `<div class="receipt-total"><span>Discount</span><strong>- RM ${money(order.discount)}</strong></div>` : ""}
       <div class="receipt-total"><span>Total</span><strong>RM ${money(order.total)}</strong></div>
-      <p class="receipt-payment">Payment: ${escapeHTML(order.payment || "")}</p>
+      <p class="receipt-payment">Payment: ${escapeHTML(paymentLabel(order.payment))}</p>
+      ${order.cashReceived != null ? `<p class="receipt-payment">Cash: RM ${money(order.cashReceived)}<br>Change: RM ${money(order.change)}</p>` : ""}
       ${order.note ? `<p>Note: ${escapeHTML(order.note)}</p>` : ""}
       <p class="receipt-thanks">Thank you for visiting 💚</p>
     </div>
@@ -822,7 +835,7 @@ function renderClosingCards(list){
         Orders: ${c.orders}<br>
         Cash: RM ${money(c.cash)}<br>
         TNG: RM ${money(c.tng)}<br>
-        Shopee: RM ${money(c.shopee)}
+        Shopee / Grab: RM ${money(c.shopee)}
         <button onclick="deleteClosing('${c.id}')">Delete</button>
       </div>
     `;
@@ -951,7 +964,7 @@ async function generateMonthlyReport(){
     <div class="payment-breakdown" style="background: #f4f8f4; padding: 10px; border-radius: 6px; margin-top: -10px; margin-bottom: 20px; border-left: 4px solid #4caf50; font-size: 14px; line-height: 1.6;">
       <div>💵 <strong>Cash:</strong> RM ${money(cash)}</div>
       <div>📱 <strong>TNG:</strong> RM ${money(tng)}</div>
-      <div>🛍️ <strong>Shopee:</strong> RM ${money(shopee)}</div>
+      <div>🛍️ <strong>Shopee / Grab:</strong> RM ${money(shopee)}</div>
     </div>
 
     <h3>Total Orders</h3>
@@ -1035,10 +1048,133 @@ if($("downloadReportBtn")){
   });
 }
 
+// ---------- CASH CHANGE ----------
+let cashDueCents = 0;
+let cashOnConfirm = null;   // null = 订单已保存，只用来算找零
+let cashBusy = false;
+
+function toCents(value){ return Math.round((Number(value) || 0) * 100); }
+
+function updateCashChange(){
+  const entered = getValue("cashReceived") !== "";
+  const diff = toCents(getValue("cashReceived")) - cashDueCents;
+  const short = entered && diff < 0;
+  setText("cashChangeLabel", short ? "还差" : "找零");
+  setText("cashChange", money(entered ? Math.abs(diff) / 100 : 0));
+  if($("cashChange")) $("cashChange").closest(".cash-row").classList.toggle("short",short);
+  if($("cashConfirmBtn")) $("cashConfirmBtn").disabled = cashBusy || (cashOnConfirm !== null && (!entered || diff < 0));
+}
+
+function openCashModal(due,onConfirm){
+  cashDueCents = toCents(due);
+  cashOnConfirm = onConfirm;
+  setText("cashDue", money(cashDueCents / 100));
+  setValue("cashReceived","");
+  setText("cashConfirmBtn", onConfirm ? "确认收款" : "完成");
+  setVisible("cashCancelBtn", onConfirm !== null);
+
+  // 快捷金额：刚好，以及大于应收的常见纸币
+  const amounts = [cashDueCents, ...[5,10,20,50,100].map(v=>v * 100).filter(v=>v > cashDueCents)];
+  setHTML("cashQuick", amounts.map((cents,index)=>`
+    <button type="button" data-cents="${cents}">${index === 0 ? "刚好" : "RM " + cents / 100}</button>
+  `).join(""));
+  document.querySelectorAll("#cashQuick button").forEach(button=>{
+    button.addEventListener("click",()=>{
+      setValue("cashReceived", money(Number(button.dataset.cents) / 100));
+      updateCashChange();
+    });
+  });
+
+  updateCashChange();
+  show("cashModal");
+}
+
+if($("cashReceived")){ $("cashReceived").addEventListener("input",updateCashChange); }
+if($("cashCancelBtn")){ $("cashCancelBtn").addEventListener("click",()=>{ if(!cashBusy) hide("cashModal"); }); }
+if($("cashConfirmBtn")){
+  $("cashConfirmBtn").addEventListener("click",async()=>{
+    if(cashBusy) return;
+    if(!cashOnConfirm){ hide("cashModal"); return; }
+    const received = toCents(getValue("cashReceived"));
+    if(received < cashDueCents) return;
+
+    cashBusy = true; updateCashChange();
+    try{
+      await cashOnConfirm({ cashReceived:received / 100, change:(received - cashDueCents) / 100 });
+      hide("cashModal");
+    }catch(error){
+      console.error(error); alert("订单保存失败，请检查网络后再试。");
+    }finally{
+      cashBusy = false; updateCashChange();
+    }
+  });
+}
+
+// ---------- QR ORDER SOUND ----------
+let audioContext = null;
+let soundOn = true;
+try{ soundOn = localStorage.getItem("matchalogyPosSound") !== "off"; }catch{}
+
+function soundReady(){ return audioContext !== null && audioContext.state === "running"; }
+
+function renderSoundButton(){
+  setText("soundToggleBtn", !soundOn ? "🔕 提示音：关" : soundReady() ? "🔔 提示音：开" : "🔈 点一下启用提示音");
+}
+
+// 浏览器规定：要先点过页面，才能播放声音
+async function unlockAudio(){
+  const AudioClass = window.AudioContext || window.webkitAudioContext;
+  if(!AudioClass) return;
+  if(!audioContext){
+    audioContext = new AudioClass();
+    audioContext.onstatechange = renderSoundButton;
+  }
+  if(audioContext.state !== "running"){
+    try{ await audioContext.resume(); }catch(error){ console.error(error); }
+  }
+  renderSoundButton();
+}
+
+function playOrderSound(){
+  if(!soundOn || !soundReady()) return;
+  const start = audioContext.currentTime;
+  [0,0.22,0.6,0.82].forEach((delay,index)=>{
+    const oscillator = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+    oscillator.frequency.value = index % 2 ? 1175 : 880;
+    gain.gain.setValueAtTime(0.0001,start + delay);
+    gain.gain.exponentialRampToValueAtTime(0.5,start + delay + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001,start + delay + 0.2);
+    oscillator.connect(gain).connect(audioContext.destination);
+    oscillator.start(start + delay);
+    oscillator.stop(start + delay + 0.22);
+  });
+}
+
+document.addEventListener("click",event=>{
+  if(event.target.id !== "soundToggleBtn") unlockAudio();
+},true);
+
+if($("soundToggleBtn")){
+  $("soundToggleBtn").addEventListener("click",async()=>{
+    if(soundOn && !soundReady()){ await unlockAudio(); playOrderSound(); return; }
+    soundOn = !soundOn;
+    try{ localStorage.setItem("matchalogyPosSound", soundOn ? "on" : "off"); }catch{}
+    if(soundOn){ await unlockAudio(); playOrderSound(); }
+    renderSoundButton();
+  });
+}
+renderSoundButton();
+
 // ---------- SECURE QR PENDING ORDERS ----------
 function startPendingOrdersListener(){
   if(pendingUnsubscribe){ pendingUnsubscribe(); }
+  let firstSnapshot = true;
   pendingUnsubscribe = onSnapshot(collection(db,"pendingOrders"), snapshot=>{
+    // 刚打开页面时已经在等的订单不响，之后进来的才响
+    const hasNewOrder = !firstSnapshot && snapshot.docChanges().some(change=>change.type === "added" && change.doc.data().status === "pending");
+    firstSnapshot = false;
+    if(hasNewOrder) playOrderSound();
     const pendingList = [];
     snapshot.forEach(docSnap=>{ const order = docSnap.data(); if(order.status === "pending"){ pendingList.push({ id:docSnap.id, ...order }); } });
     pendingList.sort((a,b)=> toDate(b.createdAt) - toDate(a.createdAt));
@@ -1074,15 +1210,17 @@ function renderPendingOrders(list){
 }
 
 window.acceptPendingOrder = async function(id){
-  const payment = prompt("Payment Method: Cash / TNG / Shopee", "TNG");
-  if(payment === null){ return; }
+  const answer = prompt("Payment Method: Cash / TNG / Shopee / Grab", "TNG");
+  if(answer === null){ return; }
+  const payment = paymentValue(answer);
   const allowedPayments = ["Cash", "TNG", "Shopee"];
-  if(!allowedPayments.includes(payment)){ alert("Please enter Cash, TNG or Shopee."); return; }
+  if(!allowedPayments.includes(payment)){ alert("Please enter Cash, TNG, Shopee or Grab."); return; }
 
   const pendingRef = doc(db,"pendingOrders",id);
   const officialOrderRef = doc(collection(db,"orders"));
   const orderNo = Date.now().toString().slice(-6);
 
+  let finalTotal = 0;
   try{
     await runTransaction(db, async transaction=>{
         const pendingSnap = await transaction.get(pendingRef);
@@ -1116,6 +1254,7 @@ window.acceptPendingOrder = async function(id){
           subtotal += unitPrice * quantity;
         }
 
+        finalTotal = subtotal;
         transaction.set(officialOrderRef, {
             orderNo, items:officialItems, subtotal, discount:0, total:subtotal, payment, note: String(pending.note || "").slice(0,300),
             source:"QR", customerName: String(pending.customerName || "").slice(0,50), customerPhone: String(pending.customerPhone || "").slice(0,30),
@@ -1125,7 +1264,8 @@ window.acceptPendingOrder = async function(id){
             status:"accepted", payment, acceptedAt: serverTimestamp(), officialOrderNo: orderNo, officialOrderId: officialOrderRef.id, finalTotal: subtotal
         });
     });
-    alert(`QR order accepted ✅\nOrder #${orderNo}`);
+    alert(`QR order accepted ✅\nOrder #${orderNo}\nTotal: RM ${money(finalTotal)}`);
+    if(payment === "Cash") openCashModal(finalTotal,null);
     loadDashboard();
   }catch(error){
     console.error(error); alert(error.message || "Unable to accept this order.");
