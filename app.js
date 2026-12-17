@@ -26,6 +26,8 @@ let currentStaffRole = "";
 let currentStaffName = "";
 let pendingUnsubscribe = null;
 let preparingUnsubscribe = null;
+const recentOrders = new Map();
+let receiptOrderId = null;
 
 let cart = [];
 let editingId = null;
@@ -644,6 +646,7 @@ async function loadDashboard(){
   let revenue = 0; let count = 0; let discountTotal = 0;
   let topToday = {}; let topMonth = {}; let topAllTime = {};
   let hourlySales = {}; let ordersHTML = "";
+  recentOrders.clear();
   const today = new Date().toDateString();
   const now = new Date();
 
@@ -662,31 +665,14 @@ async function loadDashboard(){
 
     if(orderDate.toDateString() === today){
       revenue += Number(order.total) || 0; count += 1; discountTotal += Number(order.discount) || 0;
-      let itemsHTML = "";
-      order.items.forEach(item=>{
-        const modifierHTML = getModifierHTML(item);
-        itemsHTML += `<div>${escapeHTML(item.name)} x${item.qty} ${modifierHTML ? `<small><br>${modifierHTML}</small>` : ""}</div>`;
-        topToday[item.name] = (topToday[item.name] || 0) + (Number(item.qty) || 0);
-      });
+      order.items.forEach(item=>{ topToday[item.name] = (topToday[item.name] || 0) + (Number(item.qty) || 0); });
+      recentOrders.set(docSnap.id, order);
 
       ordersHTML += `
         <div class="order-card">
-          <div class="order-header" onclick="toggleOrder('${docSnap.id}')">
+          <div class="order-header" onclick="openOrderReceipt('${docSnap.id}')">
             <div><span class="order-no">${order.orderNo ? "#" + order.orderNo : ""}</span> <span class="order-clock">${orderDate.toLocaleTimeString()}</span></div>
             <div>RM ${money(order.total)}</div>
-          </div>
-          <div class="order-details" id="order-${docSnap.id}">
-            ${itemsHTML}
-            <div class="order-payment">
-              ${escapeHTML(paymentLabel(order.payment))}
-              ${order.staffName ? `<br>收款人: ${escapeHTML(order.staffName)}` : ""}
-              ${order.discount > 0 ? `<br>Discount: RM ${money(order.discount)}` : ""}
-              ${order.note ? `<br>Note: ${escapeHTML(order.note)}` : ""}
-            </div>
-            <div class="order-actions">
-              <button onclick="deleteOrder('${docSnap.id}')">Delete</button>
-              <button onclick="editOrder('${docSnap.id}')">Edit Order</button>
-            </div>
           </div>
         </div>
       `;
@@ -709,17 +695,17 @@ async function loadDashboard(){
   }
 }
 
-window.toggleOrder = function(id){
-  const el = $(`order-${id}`);
-  if(!el) return;
-  el.style.display = el.style.display === "block" ? "none" : "block";
+window.openOrderReceipt = function(id){
+  const order = recentOrders.get(id);
+  if(order) showReceipt(order,id);
 }
 
 window.deleteOrder = async function(id){
   const ok = confirm("Delete order?");
-  if(!ok) return;
+  if(!ok) return false;
   await deleteDoc(doc(db,"orders",id));
   loadDashboard();
+  return true;
 }
 
 window.editOrder = async function(id){
@@ -757,14 +743,26 @@ window.editOrder = async function(id){
 }
 
 // ---------- RECEIPT ----------
-function showReceipt(order){
-  const now = new Date();
+function showReceipt(order,orderId=null){
+  receiptOrderId = orderId;   // 只有从 Recent Orders 打开时才显示 Edit / Delete
+  setVisible("receiptEditBtn",orderId !== null);
+  setVisible("receiptDeleteBtn",orderId !== null);
+  const paidAt = toDate(order.time);
+  const isQR = order.source === "QR";
   let html = `
     <div class="receipt">
       <div class="receipt-logo"><img src="./logo.png" alt="logo"></div>
       <h2>Matchalogy</h2>
       <p class="receipt-sub">Order #${order.orderNo || ""}</p>
-      <p class="receipt-time">${now.toLocaleString()}</p>
+      <p class="receipt-time">${isQR ? "付款时间: " : ""}${paidAt.toLocaleString()}</p>
+      ${isQR ? `
+        <div class="receipt-customer">
+          <strong>QR Order ${escapeHTML(order.customerOrderNo || "")}</strong><br>
+          姓名: ${escapeHTML(order.customerName || "-")}<br>
+          电话: ${escapeHTML(order.customerPhone || "-")}<br>
+          下单时间: ${order.customerOrderedAt ? toDate(order.customerOrderedAt).toLocaleString() : "-"}
+        </div>
+      ` : ""}
       <hr>
   `;
   order.items.forEach(item=>{
@@ -791,6 +789,15 @@ function showReceipt(order){
   show("receiptModal");
 }
 
+if($("receiptEditBtn")){ $("receiptEditBtn").addEventListener("click",()=>{
+  const id = receiptOrderId;
+  if(!id) return;
+  hide("receiptModal");
+  window.editOrder(id);
+}); }
+if($("receiptDeleteBtn")){ $("receiptDeleteBtn").addEventListener("click",async()=>{
+  if(receiptOrderId && await window.deleteOrder(receiptOrderId)) hide("receiptModal");
+}); }
 if($("closeReceiptBtn")){ $("closeReceiptBtn").addEventListener("click",()=>{ hide("receiptModal"); }); }
 if($("printReceiptBtn")){ $("printReceiptBtn").addEventListener("click",()=>{ window.print(); }); }
 
@@ -1391,7 +1398,7 @@ window.acceptPendingOrder = async function(id){
         transaction.set(officialOrderRef, {
             orderNo, items:officialItems, subtotal, discount:0, total:subtotal, payment, note: String(pending.note || "").slice(0,300),
             source:"QR", prepStatus:"preparing", staffName:currentStaffName, staffUid:auth.currentUser?.uid || "", customerName: String(pending.customerName || "").slice(0,50), customerPhone: String(pending.customerPhone || "").slice(0,30),
-            customerOrderNo: pending.customerOrderNo || "", time: serverTimestamp()
+            customerOrderNo: pending.customerOrderNo || "", customerOrderedAt: pending.createdAt || null, time: serverTimestamp()
         });
         transaction.update(pendingRef, {
             status:"accepted", payment, acceptedAt: serverTimestamp(), officialOrderNo: orderNo, officialOrderId: officialOrderRef.id, finalTotal: subtotal
