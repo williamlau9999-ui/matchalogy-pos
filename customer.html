@@ -7,7 +7,7 @@
   <title>Matchalogy Order</title>
   <link rel="icon" href="./logo.png">
   <link rel="apple-touch-icon" href="./logo.png">
-  <link rel="stylesheet" href="./customer.css">
+  <link rel="stylesheet" href="./customer.css?v=3">
 </head>
 <body>
 
@@ -116,7 +116,7 @@
       <input id="customerName" maxlength="50" placeholder="Your name" autocomplete="name">
 
       <label for="customerPhone">Phone Number</label>
-      <input id="customerPhone" maxlength="30" inputmode="tel" placeholder="Optional" autocomplete="tel">
+      <input id="customerPhone" maxlength="30" inputmode="tel" placeholder="10-11 位号码，例如 0123456789" autocomplete="tel" required>
 
       <label for="customerOrderNote">Order Note</label>
       <textarea
@@ -154,7 +154,6 @@
     <div id="customerOrderStatusDetail" class="customer-order-status-detail">
       Please pay at the counter after the order is accepted.
     </div>
-    <p class="payment-notice">请保持此页面打开，做好时会响铃通知。</p>
 
     <!-- ⭐ 新增：绿色 WhatsApp 发送按钮 -->
     <button id="sendWhatsappBtn" style="background-color: #25D366; color: white; font-weight: bold; font-size: 16px; padding: 14px; border-radius: 12px; width: 100%; border: none; cursor: pointer; margin: 15px 0 10px 0; display: flex; align-items: center; justify-content: center; gap: 8px;">
@@ -166,6 +165,6 @@
   </div>
 </div>
 
-<script type="module" src="./customer.js"></script>
+<script type="module" src="./customer.js?v=3"></script>
 </body>
 </html>

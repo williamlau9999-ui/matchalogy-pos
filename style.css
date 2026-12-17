@@ -797,3 +797,8 @@ button{
 #cashConfirmBtn:disabled{ opacity:0.4; cursor:not-allowed; }
 
 .close-staff-list{ margin-top:14px; font-size:14px; color:#555; line-height:1.7; }
+
+/* 预备中 */
+.count-badge{ min-width:30px; padding:6px 9px; border-radius:999px; background:#000; color:#fff; font-size:13px; text-align:center; }
+.prep-item{ padding:8px 0; border-bottom:1px solid #eee; }
+.prep-note{ margin-top:5px; padding:6px 9px; border-radius:8px; background:#fff1c2; font-weight:700; overflow-wrap:anywhere; }

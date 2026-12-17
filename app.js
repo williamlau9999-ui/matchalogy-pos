@@ -1,5 +1,5 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
-import { getFirestore, collection, addDoc, getDocs, getDoc, setDoc, deleteDoc, doc, updateDoc, query, orderBy, onSnapshot, runTransaction, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+import { getFirestore, collection, addDoc, getDocs, getDoc, setDoc, deleteDoc, doc, updateDoc, query, orderBy, onSnapshot, runTransaction, serverTimestamp, where } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
 
 // 🔥 FIREBASE CONFIG
@@ -25,6 +25,7 @@ let appStarted = false;
 let currentStaffRole = "";
 let currentStaffName = "";
 let pendingUnsubscribe = null;
+let preparingUnsubscribe = null;
 
 let cart = [];
 let editingId = null;
@@ -593,7 +594,7 @@ async function checkout(method,cashInfo={}){
   const discount = Number(getValue("discount")) || 0;
   const total = Math.max(0, subtotal - discount);
 
-  const orderData = { orderNo, items:cart, subtotal, discount, total, payment:method, note:orderNote, time:new Date(), staffName:currentStaffName, staffUid:auth.currentUser?.uid || "" };
+  const orderData = { orderNo, items:cart, subtotal, discount, total, payment:method, note:orderNote, time:new Date(), prepStatus:"preparing", staffName:currentStaffName, staffUid:auth.currentUser?.uid || "" };
   await addDoc(collection(db,"orders"), orderData);
   showReceipt({ ...orderData, ...cashInfo });
   cart = []; setValue("discount",""); setValue("orderNote","");
@@ -732,10 +733,15 @@ window.editOrder = async function(id){
   if(result === null) return;
   const lines = result.split("\n").filter(line=>line.trim());
   let items = []; let subtotal = 0;
+  const previous = [...order.items];
   lines.forEach(line=>{
     const parts = line.split(","); const name = parts[0]; const qty = Number(parts[1]); const price = Number(parts[2]);
     if(name && !isNaN(qty) && !isNaN(price)){
-      items.push({name,qty,price}); subtotal += qty * price;
+      // 沿用原本的 milk / ice / sweet / add-on / 备注
+      let index = previous.findIndex(item=>item.name === name && Number(item.price) === price);
+      if(index < 0) index = previous.findIndex(item=>item.name === name);
+      const old = index < 0 ? {} : previous.splice(index,1)[0];
+      items.push({ ...old, name, qty, price }); subtotal += qty * price;
     }
   });
 
@@ -1259,12 +1265,6 @@ function startPendingOrdersListener(){
     snapshot.forEach(docSnap=>{ const order = docSnap.data(); if(order.status === "pending"){ pendingList.push({ id:docSnap.id, ...order }); } });
     pendingList.sort((a,b)=> toDate(b.createdAt) - toDate(a.createdAt));
     renderPendingOrders(pendingList);
-
-    const today = new Date().toDateString();
-    const preparing = [];
-    snapshot.forEach(docSnap=>{ const order = docSnap.data(); if(order.status === "accepted" && toDate(order.acceptedAt).toDateString() === today){ preparing.push({ id:docSnap.id, ...order }); } });
-    preparing.sort((a,b)=> toDate(a.acceptedAt) - toDate(b.acceptedAt));
-    renderPreparingOrders(preparing);
   }, error=>{ console.error(error); setHTML("pendingOrdersList", "<p>Unable to load QR orders.</p>"); });
 }
 
@@ -1295,21 +1295,50 @@ function renderPendingOrders(list){
   setHTML("pendingOrdersList", html || "<p>No pending QR orders.</p>");
 }
 
-function renderPreparingOrders(list){
-  setHTML("preparingOrdersList", list.map(order=>`
-    <div class="pending-order-card">
-      <div class="pending-order-header"><span>${escapeHTML(order.customerOrderNo || "QR")}</span><span>${escapeHTML(order.customerName || "")}</span></div>
-      <div class="pending-items">${(order.items || []).map(item=>`<div>${escapeHTML(item.nameSnapshot || "Product")} x${Number(item.qty) || 1}</div>`).join("")}</div>
-      <button onclick="markOrderReady('${order.id}')">做好了 · 通知顾客</button>
-    </div>
-  `).join("") || "<p>没有制作中的订单</p>");
+// ---------- 预备中：所有已付款、还没做好的订单 ----------
+function startPreparingListener(){
+  if(preparingUnsubscribe){ preparingUnsubscribe(); }
+  preparingUnsubscribe = onSnapshot(query(collection(db,"orders"), where("prepStatus","==","preparing")), snapshot=>{
+    const list = [];
+    snapshot.forEach(docSnap=>{ list.push({ id:docSnap.id, ...docSnap.data() }); });
+    list.sort((a,b)=> toDate(a.time) - toDate(b.time));   // 先下单的排前面
+    renderPreparingOrders(list);
+  }, error=>{ console.error(error); setHTML("preparingOrdersList", "<p>Unable to load orders.</p>"); });
 }
 
-window.markOrderReady = async function(id){
+function renderPreparingOrders(list){
+  setText("preparingOrderCount", list.length);
+  setHTML("preparingOrdersList", list.map(order=>{
+    const itemsHTML = (order.items || []).map(item=>{
+      const options = [item.milk, item.ice, item.sweet, item.addon !== "None" ? item.addon : ""].filter(Boolean);
+      return `
+        <div class="prep-item">
+          <strong>${escapeHTML(item.name)} x${Number(item.qty) || 1}</strong>
+          ${options.length ? `<div>${options.map(escapeHTML).join(" · ")}</div>` : ""}
+          ${item.note ? `<div class="prep-note">备注: ${escapeHTML(item.note)}</div>` : ""}
+        </div>
+      `;
+    }).join("");
+    return `
+      <div class="pending-order-card">
+        <div class="pending-order-header">
+          <span>#${escapeHTML(order.orderNo || "")}${order.customerOrderNo ? ` · ${escapeHTML(order.customerOrderNo)}` : ""}</span>
+          <span>${toDate(order.time).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</span>
+        </div>
+        ${order.customerName || order.customerPhone ? `<div class="pending-customer">${escapeHTML(order.customerName || "")} ${escapeHTML(order.customerPhone || "")}</div>` : ""}
+        <div class="pending-items">${itemsHTML}</div>
+        ${order.note ? `<div class="prep-note">订单备注: ${escapeHTML(order.note)}</div>` : ""}
+        <button onclick="markOrderDone('${order.id}')">完成</button>
+      </div>
+    `;
+  }).join("") || "<p>没有预备中的订单</p>");
+}
+
+window.markOrderDone = async function(id){
   try{
-    await updateDoc(doc(db,"pendingOrders",id), { status:"ready", readyAt:serverTimestamp() });
+    await updateDoc(doc(db,"orders",id), { prepStatus:"done", doneAt:serverTimestamp() });
   }catch(error){
-    console.error(error); alert("通知失败，请再试一次。");
+    console.error(error); alert("更新失败，请再试一次。");
   }
 };
 
@@ -1361,7 +1390,7 @@ window.acceptPendingOrder = async function(id){
         finalTotal = subtotal;
         transaction.set(officialOrderRef, {
             orderNo, items:officialItems, subtotal, discount:0, total:subtotal, payment, note: String(pending.note || "").slice(0,300),
-            source:"QR", staffName:currentStaffName, staffUid:auth.currentUser?.uid || "", customerName: String(pending.customerName || "").slice(0,50), customerPhone: String(pending.customerPhone || "").slice(0,30),
+            source:"QR", prepStatus:"preparing", staffName:currentStaffName, staffUid:auth.currentUser?.uid || "", customerName: String(pending.customerName || "").slice(0,50), customerPhone: String(pending.customerPhone || "").slice(0,30),
             customerOrderNo: pending.customerOrderNo || "", time: serverTimestamp()
         });
         transaction.update(pendingRef, {
@@ -1435,6 +1464,7 @@ async function startPOSForStaff(user){
   loadDashboard();
   loadClosingHistory();
   startPendingOrdersListener();
+  startPreparingListener();
   await loadStoreStatus();
 }
 
@@ -1460,6 +1490,7 @@ if($("staffLoginBtn")){
 if($("logoutBtn")){
   $("logoutBtn").addEventListener("click",async()=>{
     if(pendingUnsubscribe){ pendingUnsubscribe(); pendingUnsubscribe = null; }
+    if(preparingUnsubscribe){ preparingUnsubscribe(); preparingUnsubscribe = null; }
     appStarted = false; currentStaffRole = "";
     await signOut(auth);
   });

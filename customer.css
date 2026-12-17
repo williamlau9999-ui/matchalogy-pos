@@ -490,9 +490,3 @@ textarea{
 .customer-order-status-detail{
   min-height:22px;
 }
-
-.customer-order-status.ready{
-  background:#236126;
-  color:#fff;
-  font-size:20px;
-}
