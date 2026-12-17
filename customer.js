@@ -521,7 +521,56 @@ if($("customerAddModifierBtn")){
   });
 }
 
+const TRACKED_ORDER_KEY = "matchalogyTrackedOrder";
+let audioContext = null;
+let lastStatus = "";
+
+async function unlockAudio(){
+  const AudioClass = window.AudioContext || window.webkitAudioContext;
+  if(!AudioClass) return;
+  if(!audioContext) audioContext = new AudioClass();
+  if(audioContext.state !== "running"){
+    try{ await audioContext.resume(); }catch(error){ console.error(error); }
+  }
+}
+document.addEventListener("click",unlockAudio,true);
+
+function playReadySound(){
+  if(navigator.vibrate) navigator.vibrate([300,150,300,150,300]);
+  if(!audioContext || audioContext.state !== "running") return;
+  const start = audioContext.currentTime;
+  [0,0.25,0.5,1,1.25,1.5].forEach((delay,index)=>{
+    const oscillator = audioContext.createOscillator();
+    const gain = audioContext.createGain();
+    oscillator.frequency.value = [784,988,1319][index % 3];
+    gain.gain.setValueAtTime(0.0001,start + delay);
+    gain.gain.exponentialRampToValueAtTime(0.5,start + delay + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001,start + delay + 0.23);
+    oscillator.connect(gain).connect(audioContext.destination);
+    oscillator.start(start + delay);
+    oscillator.stop(start + delay + 0.25);
+  });
+}
+
+// 顾客跳去 WhatsApp 或刷新页面后，回来还能继续看到状态
+function saveTrackedOrder(id,orderNo){
+  try{ localStorage.setItem(TRACKED_ORDER_KEY, JSON.stringify({ id, orderNo, savedAt:Date.now() })); }catch{}
+}
+function clearTrackedOrder(){
+  try{ localStorage.removeItem(TRACKED_ORDER_KEY); }catch{}
+}
+function restoreTrackedOrder(){
+  let saved = null;
+  try{ saved = JSON.parse(localStorage.getItem(TRACKED_ORDER_KEY) || "null"); }catch{}
+  if(!saved?.id || Date.now() - saved.savedAt > 12 * 60 * 60 * 1000){ clearTrackedOrder(); return; }
+  if($("customerOrderNumber")) $("customerOrderNumber").innerText = saved.orderNo || "";
+  if($("sendWhatsappBtn")) $("sendWhatsappBtn").style.display = "none";
+  showModal("orderSuccessModal");
+  listenToSubmittedOrder(doc(db,"pendingOrders",saved.id));
+}
+
 function listenToSubmittedOrder(orderRef){
+  lastStatus = "";
   if(orderStatusUnsubscribe) orderStatusUnsubscribe();
 
   orderStatusUnsubscribe = onSnapshot(orderRef,snapshot=>{
@@ -532,7 +581,7 @@ function listenToSubmittedOrder(orderRef){
     const detailElement = $("customerOrderStatusDetail");
 
     if(statusElement){
-      statusElement.classList.remove("pending","accepted","rejected");
+      statusElement.classList.remove("pending","accepted","rejected","ready");
       statusElement.classList.add(status);
     }
 
@@ -546,10 +595,18 @@ function listenToSubmittedOrder(orderRef){
       if(detailElement) detailElement.innerText = order.officialOrderNo
         ? `Official order #${order.officialOrderNo}${totalText}`
         : `Please proceed to payment at the counter${totalText}.`;
+    }else if(status === "ready"){
+      if(statusElement) statusElement.innerText = "Ready! 您的订单做好了";
+      if(detailElement) detailElement.innerText = "Please collect at the counter. 请到柜台取餐。";
+      if(lastStatus !== "ready"){
+        showModal("orderSuccessModal");
+        playReadySound();
+      }
     }else if(status === "rejected"){
       if(statusElement) statusElement.innerText = "Order unavailable";
       if(detailElement) detailElement.innerText = order.rejectReason || "Please speak to our staff.";
     }
+    lastStatus = status;
   });
 }
 
@@ -667,6 +724,8 @@ async function submitCustomerOrder(){
     }
 
     showModal("orderSuccessModal");
+    if($("sendWhatsappBtn")) $("sendWhatsappBtn").style.display = "flex";
+    saveTrackedOrder(orderRef.id,customerOrderNo);
     listenToSubmittedOrder(orderRef);
 
     cart = [];
@@ -707,7 +766,10 @@ if($("customerSearch")){
 if($("openCartBtn")) $("openCartBtn").addEventListener("click",()=>showModal("customerCartModal"));
 if($("closeCartBtn")) $("closeCartBtn").addEventListener("click",()=>hideModal("customerCartModal"));
 if($("closeModifierBtn")) $("closeModifierBtn").addEventListener("click",()=>hideModal("customerModifierModal"));
-if($("closeSuccessBtn")) $("closeSuccessBtn").addEventListener("click",()=>hideModal("orderSuccessModal"));
+if($("closeSuccessBtn")) $("closeSuccessBtn").addEventListener("click",()=>{
+  hideModal("orderSuccessModal");
+  if(lastStatus === "ready" || lastStatus === "rejected") clearTrackedOrder();
+});
 if($("submitCustomerOrderBtn")) $("submitCustomerOrderBtn").addEventListener("click",submitCustomerOrder);
 
 ["customerModifierModal","customerCartModal"].forEach(id=>{
@@ -723,6 +785,7 @@ async function startCustomerApp(){
     renderCustomerCart();
     listenStoreStatus();
     listenCustomerProducts();
+    restoreTrackedOrder();
   }catch(error){
     console.error(error);
     if($("customerProducts")) $("customerProducts").innerHTML = '<div class="empty-state">Unable to connect to the ordering system.</div>';

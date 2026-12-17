@@ -23,6 +23,7 @@ const CLOUDINARY_UPLOAD_URL = `https://api.cloudinary.com/v1_1/${CLOUDINARY_CLOU
 
 let appStarted = false;
 let currentStaffRole = "";
+let currentStaffName = "";
 let pendingUnsubscribe = null;
 
 let cart = [];
@@ -592,7 +593,7 @@ async function checkout(method,cashInfo={}){
   const discount = Number(getValue("discount")) || 0;
   const total = Math.max(0, subtotal - discount);
 
-  const orderData = { orderNo, items:cart, subtotal, discount, total, payment:method, note:orderNote, time:new Date() };
+  const orderData = { orderNo, items:cart, subtotal, discount, total, payment:method, note:orderNote, time:new Date(), staffName:currentStaffName, staffUid:auth.currentUser?.uid || "" };
   await addDoc(collection(db,"orders"), orderData);
   showReceipt({ ...orderData, ...cashInfo });
   cart = []; setValue("discount",""); setValue("orderNote","");
@@ -677,6 +678,7 @@ async function loadDashboard(){
             ${itemsHTML}
             <div class="order-payment">
               ${escapeHTML(paymentLabel(order.payment))}
+              ${order.staffName ? `<br>收款人: ${escapeHTML(order.staffName)}` : ""}
               ${order.discount > 0 ? `<br>Discount: RM ${money(order.discount)}` : ""}
               ${order.note ? `<br>Note: ${escapeHTML(order.note)}` : ""}
             </div>
@@ -773,6 +775,7 @@ function showReceipt(order){
       ${order.discount > 0 ? `<div class="receipt-total"><span>Discount</span><strong>- RM ${money(order.discount)}</strong></div>` : ""}
       <div class="receipt-total"><span>Total</span><strong>RM ${money(order.total)}</strong></div>
       <p class="receipt-payment">Payment: ${escapeHTML(paymentLabel(order.payment))}</p>
+      ${order.staffName ? `<p class="receipt-payment">Served by: ${escapeHTML(order.staffName)}</p>` : ""}
       ${order.cashReceived != null ? `<p class="receipt-payment">Cash: RM ${money(order.cashReceived)}<br>Change: RM ${money(order.change)}</p>` : ""}
       ${order.note ? `<p>Note: ${escapeHTML(order.note)}</p>` : ""}
       <p class="receipt-thanks">Thank you for visiting 💚</p>
@@ -787,38 +790,114 @@ if($("printReceiptBtn")){ $("printReceiptBtn").addEventListener("click",()=>{ wi
 
 // ---------- CLOSING & MONTHLY REVENUE & REPORT ----------
 
+// ---------- CASH DRAWER & CLOSE DAY ----------
+let closingData = null;
+let drawerBusy = false;
+
+function dayKey(){
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+}
+
+async function readDrawer(){
+  const snap = await getDoc(doc(db,"cashDrawer",dayKey()));
+  return snap.exists() ? snap.data() : null;
+}
+
+if($("openDrawerBtn")){
+  $("openDrawerBtn").addEventListener("click",async()=>{
+    try{
+      const drawer = await readDrawer();
+      const answer = prompt("开店备用金 RM（抽屉里开店时的现金）", drawer ? money(drawer.openingFloat) : "");
+      if(answer === null) return;
+      const amount = Number(answer);
+      if(answer.trim() === "" || !Number.isFinite(amount) || amount < 0){ alert("请输入正确的金额"); return; }
+      await setDoc(doc(db,"cashDrawer",dayKey()), { openingFloat:amount, openedBy:currentStaffName, openedAt:serverTimestamp() }, { merge:true });
+      alert(`备用金已记录：RM ${money(amount)}`);
+    }catch(error){
+      console.error(error); alert("无法读取或保存备用金，请检查网络和 Firestore Rules。");
+    }
+  });
+}
+
+function updateCloseDiff(){
+  if(!closingData) return;
+  const floatText = getValue("closeFloat");
+  const countedText = getValue("closeCounted");
+  const expected = toCents(floatText) + toCents(closingData.cash);
+  const ready = floatText !== "" && countedText !== "" && Number(floatText) >= 0 && Number(countedText) >= 0;
+  const diff = toCents(countedText) - expected;
+  setText("closeExpected", money(expected / 100));
+  setText("closeDiffLabel", !ready ? "差额" : diff === 0 ? "刚好" : diff < 0 ? "少了" : "多了");
+  setText("closeDiff", money(ready ? Math.abs(diff) / 100 : 0));
+  if($("closeDiff")) $("closeDiff").closest(".cash-row").classList.toggle("short", ready && diff !== 0);
+  if($("closeConfirmBtn")) $("closeConfirmBtn").disabled = drawerBusy || !ready;
+}
+
+async function openCloseModal(){
+  const today = new Date().toDateString();
+  const snapshot = await getDocs(collection(db,"orders"));
+  const data = { date:today, revenue:0, discount:0, orders:0, cash:0, tng:0, shopee:0 };
+  const byStaff = {};
+
+  snapshot.forEach(docSnap=>{
+    const order = docSnap.data();
+    if(toDate(order.time).toDateString() !== today) return;
+    const total = Number(order.total) || 0;
+    data.revenue += total;
+    data.discount += Number(order.discount) || 0;
+    data.orders += 1;
+    const name = order.staffName || "未记录";
+    if(!byStaff[name]) byStaff[name] = { cash:0, total:0 };
+    byStaff[name].total += total;
+    if(order.payment === "Cash"){ data.cash += total; byStaff[name].cash += total; }
+    if(order.payment === "TNG") data.tng += total;
+    if(order.payment === "Shopee") data.shopee += total;
+  });
+
+  let drawer = null;
+  try{ drawer = await readDrawer(); }catch(error){ console.error(error); }
+
+  closingData = data;
+  setText("closeCashSales", money(data.cash));
+  setValue("closeFloat", drawer ? money(drawer.openingFloat) : "");
+  setValue("closeCounted", "");
+  setHTML("closeStaffList", Object.entries(byStaff).map(([name,sum])=>`
+    <div>${escapeHTML(name)}：现金 RM ${money(sum.cash)} · 总额 RM ${money(sum.total)}</div>
+  `).join("") || "<div>今天还没有订单</div>");
+  updateCloseDiff();
+  show("closeDayModal");
+}
+
 if($("closeDayBtn")){
-  $("closeDayBtn").addEventListener("click", async()=>{
-    const ok = confirm("确定要对今天进行结账关闭吗？");
-    if(!ok) return;
+  $("closeDayBtn").addEventListener("click",async()=>{
+    try{ await openCloseModal(); }
+    catch(error){ console.error(error); alert("无法读取今天的订单，请检查网络。"); }
+  });
+}
+["closeFloat","closeCounted"].forEach(id=>{ if($(id)) $(id).addEventListener("input",updateCloseDiff); });
+if($("closeCancelBtn")){ $("closeCancelBtn").addEventListener("click",()=>{ if(!drawerBusy) hide("closeDayModal"); }); }
 
-    const today = new Date().toDateString();
-    const snapshot = await getDocs(collection(db, "orders"));
-
-    let revenue = 0; let discount = 0; let orders = 0;
-    let cash = 0; let tng = 0; let shopee = 0;
-
-    snapshot.forEach((docSnap)=>{
-      const order = docSnap.data();
-      const orderDate = toDate(order.time).toDateString();
-
-      if(orderDate === today){
-        const total = Number(order.total) || 0;
-        revenue += total; 
-        discount += Number(order.discount) || 0; 
-        orders += 1;
-        if(order.payment === "Cash") cash += total;
-        if(order.payment === "TNG") tng += total;
-        if(order.payment === "Shopee") shopee += total;
-      }
-    });
-
-    await addDoc(collection(db, "closings"), { 
-      date: today, revenue, discount, orders, cash, tng, shopee, time: new Date() 
-    });
-    alert("Day Closed ✅");
-    loadClosingHistory(); 
-    loadDashboard();
+if($("closeConfirmBtn")){
+  $("closeConfirmBtn").addEventListener("click",async()=>{
+    if(drawerBusy || !closingData) return;
+    if(!confirm("确定要对今天进行结账关闭吗？")) return;
+    drawerBusy = true; updateCloseDiff();
+    try{
+      const openingFloat = toCents(getValue("closeFloat")) / 100;
+      const countedCash = toCents(getValue("closeCounted")) / 100;
+      const expectedCash = (toCents(openingFloat) + toCents(closingData.cash)) / 100;
+      const cashDiff = (toCents(countedCash) - toCents(expectedCash)) / 100;
+      await addDoc(collection(db,"closings"), { ...closingData, openingFloat, expectedCash, countedCash, cashDiff, closedBy:currentStaffName, time:new Date() });
+      hide("closeDayModal");
+      alert("Day Closed ✅");
+      loadClosingHistory();
+      loadDashboard();
+    }catch(error){
+      console.error(error); alert("结账保存失败，请再试一次。");
+    }finally{
+      drawerBusy = false; updateCloseDiff();
+    }
   });
 }
 
@@ -836,6 +915,7 @@ function renderClosingCards(list){
         Cash: RM ${money(c.cash)}<br>
         TNG: RM ${money(c.tng)}<br>
         Shopee / Grab: RM ${money(c.shopee)}
+        ${c.countedCash != null ? `<br>备用金: RM ${money(c.openingFloat)}<br>应有现金: RM ${money(c.expectedCash)}<br>实点现金: RM ${money(c.countedCash)}<br>差额: RM ${money(c.cashDiff)}<br>结账人: ${escapeHTML(c.closedBy || "")}` : ""}
         <button onclick="deleteClosing('${c.id}')">Delete</button>
       </div>
     `;
@@ -1179,6 +1259,12 @@ function startPendingOrdersListener(){
     snapshot.forEach(docSnap=>{ const order = docSnap.data(); if(order.status === "pending"){ pendingList.push({ id:docSnap.id, ...order }); } });
     pendingList.sort((a,b)=> toDate(b.createdAt) - toDate(a.createdAt));
     renderPendingOrders(pendingList);
+
+    const today = new Date().toDateString();
+    const preparing = [];
+    snapshot.forEach(docSnap=>{ const order = docSnap.data(); if(order.status === "accepted" && toDate(order.acceptedAt).toDateString() === today){ preparing.push({ id:docSnap.id, ...order }); } });
+    preparing.sort((a,b)=> toDate(a.acceptedAt) - toDate(b.acceptedAt));
+    renderPreparingOrders(preparing);
   }, error=>{ console.error(error); setHTML("pendingOrdersList", "<p>Unable to load QR orders.</p>"); });
 }
 
@@ -1208,6 +1294,24 @@ function renderPendingOrders(list){
   });
   setHTML("pendingOrdersList", html || "<p>No pending QR orders.</p>");
 }
+
+function renderPreparingOrders(list){
+  setHTML("preparingOrdersList", list.map(order=>`
+    <div class="pending-order-card">
+      <div class="pending-order-header"><span>${escapeHTML(order.customerOrderNo || "QR")}</span><span>${escapeHTML(order.customerName || "")}</span></div>
+      <div class="pending-items">${(order.items || []).map(item=>`<div>${escapeHTML(item.nameSnapshot || "Product")} x${Number(item.qty) || 1}</div>`).join("")}</div>
+      <button onclick="markOrderReady('${order.id}')">做好了 · 通知顾客</button>
+    </div>
+  `).join("") || "<p>没有制作中的订单</p>");
+}
+
+window.markOrderReady = async function(id){
+  try{
+    await updateDoc(doc(db,"pendingOrders",id), { status:"ready", readyAt:serverTimestamp() });
+  }catch(error){
+    console.error(error); alert("通知失败，请再试一次。");
+  }
+};
 
 window.acceptPendingOrder = async function(id){
   const answer = prompt("Payment Method: Cash / TNG / Shopee / Grab", "TNG");
@@ -1257,7 +1361,7 @@ window.acceptPendingOrder = async function(id){
         finalTotal = subtotal;
         transaction.set(officialOrderRef, {
             orderNo, items:officialItems, subtotal, discount:0, total:subtotal, payment, note: String(pending.note || "").slice(0,300),
-            source:"QR", customerName: String(pending.customerName || "").slice(0,50), customerPhone: String(pending.customerPhone || "").slice(0,30),
+            source:"QR", staffName:currentStaffName, staffUid:auth.currentUser?.uid || "", customerName: String(pending.customerName || "").slice(0,50), customerPhone: String(pending.customerPhone || "").slice(0,30),
             customerOrderNo: pending.customerOrderNo || "", time: serverTimestamp()
         });
         transaction.update(pendingRef, {
@@ -1321,6 +1425,7 @@ async function startPOSForStaff(user){
   const allowedRoles = ["owner", "manager", "cashier"];
   if(staff.active !== true || !allowedRoles.includes(staff.role)){ await signOut(auth); alert("This staff account is inactive."); return; }
   currentStaffRole = staff.role;
+  currentStaffName = String(staff.name || (user.email || "").split("@")[0] || "Staff");
   hide("staffLoginModal");
 
   if(appStarted){ return; }

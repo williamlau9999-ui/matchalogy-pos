@@ -57,6 +57,8 @@
       </div>
       <button id="soundToggleBtn" type="button">🔔 提示音：开</button>
       <div id="pendingOrdersList"></div>
+      <h3>制作中（QR）</h3>
+      <div id="preparingOrdersList"></div>
     </div>
 
     <div class="recent-orders">
@@ -73,6 +75,7 @@
 
     <div class="daily-closing">
       <h2>📆Daily Closing</h2>
+      <button id="openDrawerBtn">开店备用金</button>
       <button id="closeDayBtn">Close Today</button>
       <button id="openMonthlyBtn">Monthly Revenue</button>
     </div>
@@ -186,6 +189,22 @@
     <div class="cash-row cash-change"><span id="cashChangeLabel">找零</span><strong>RM <span id="cashChange">0.00</span></strong></div>
     <button id="cashConfirmBtn" type="button">确认收款</button>
     <button id="cashCancelBtn" type="button" class="secondary-action">取消</button>
+  </div>
+</div>
+
+<div id="closeDayModal" class="modifier-modal">
+  <div class="modifier-box cash-box">
+    <h2>今日结账 · 现金盘点</h2>
+    <label class="field-label" for="closeFloat">开店备用金 RM</label>
+    <input id="closeFloat" type="number" min="0" step="0.10" inputmode="decimal" />
+    <div class="cash-row"><span>今天现金收入</span><strong>RM <span id="closeCashSales">0.00</span></strong></div>
+    <div class="cash-row"><span>抽屉应有</span><strong>RM <span id="closeExpected">0.00</span></strong></div>
+    <label class="field-label" for="closeCounted">实际点到的现金 RM</label>
+    <input id="closeCounted" type="number" min="0" step="0.10" inputmode="decimal" />
+    <div class="cash-row cash-change"><span id="closeDiffLabel">差额</span><strong>RM <span id="closeDiff">0.00</span></strong></div>
+    <div id="closeStaffList" class="close-staff-list"></div>
+    <button id="closeConfirmBtn" type="button">确认结账</button>
+    <button id="closeCancelBtn" type="button" class="secondary-action">取消</button>
   </div>
 </div>
 
