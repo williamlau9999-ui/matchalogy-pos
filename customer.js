@@ -236,23 +236,56 @@ function updateStoreStatus(){
     : "Currently closed · Ordering unavailable";
 }
 
-function listenCustomerProducts(){
-  onSnapshot(
+function applyProducts(list){
+  products = list;
+  products.sort((a,b)=>
+    Number(a.sort ?? 9999999999999) - Number(b.sort ?? 9999999999999)
+  );
+  productMap = new Map(products.map(product=>[product.id,product]));
+  refreshCartFromProducts();
+  renderCustomerProducts();
+  renderCustomerCart();
+}
+
+let productsFallbackUnsubscribe = null;
+let productsFallbackStarted = false;
+
+// 备用：如果菜单合并文档还不存在，才退回去读整个 products 集合
+function listenProductsCollection(){
+  if(productsFallbackStarted) return;
+  productsFallbackStarted = true;
+  productsFallbackUnsubscribe = onSnapshot(
     collection(db,"products"),
     snapshot=>{
-      products = [];
-      snapshot.forEach(docSnap=>products.push({id:docSnap.id,...docSnap.data()}));
-      products.sort((a,b)=>
-        Number(a.sort ?? 9999999999999) - Number(b.sort ?? 9999999999999)
-      );
-      productMap = new Map(products.map(product=>[product.id,product]));
-      refreshCartFromProducts();
-      renderCustomerProducts();
-      renderCustomerCart();
+      const list = [];
+      snapshot.forEach(docSnap=>list.push({id:docSnap.id,...docSnap.data()}));
+      applyProducts(list);
     },
     error=>{
       console.error(error);
       if($("customerProducts")) $("customerProducts").innerHTML = '<div class="empty-state">Unable to load menu.</div>';
+    }
+  );
+}
+
+// 正常情况：只读 menu/current 这 1 份文档
+function listenCustomerProducts(){
+  onSnapshot(
+    doc(db,"menu","current"),
+    snapshot=>{
+      if(!snapshot.exists()){
+        listenProductsCollection();
+        return;
+      }
+      if(productsFallbackUnsubscribe){
+        productsFallbackUnsubscribe();
+        productsFallbackUnsubscribe = null;
+      }
+      applyProducts((snapshot.data().items || []).map(item=>({...item})));
+    },
+    error=>{
+      console.error(error);
+      listenProductsCollection();
     }
   );
 }

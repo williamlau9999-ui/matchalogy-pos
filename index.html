@@ -74,7 +74,7 @@
 
     <div class="dashboard-title">
       <h2>📊Dashboard</h2>
-      <button id="openProductBtn">+ Product</button>
+      <button id="openProductBtn" class="manager-only">+ Product</button>
     </div>
 
     <hr>
@@ -83,15 +83,15 @@
       <h2>📆Daily Closing</h2>
       <button id="openDrawerBtn">开店备用金</button>
       <button id="closeDayBtn">Close Today</button>
-      <button id="openMonthlyBtn">Monthly Revenue</button>
+      <button id="openMonthlyBtn" class="manager-only">Monthly Revenue</button>
     </div>
 
-    <div class="dash-card">
+    <div class="dash-card manager-only">
       <div>Today Revenue</div>
       <strong>RM <span id="todayRevenue">0</span></strong>
     </div>
 
-    <div class="dash-card">
+    <div class="dash-card manager-only">
       <div>Total Discount</div>
       <strong>RM <span id="todayDiscount">0</span></strong>
     </div>
@@ -101,7 +101,7 @@
       <strong id="todayOrders">0</strong>
     </div>
     
-    <div class="dash-card">
+    <div class="dash-card manager-only">
       <div>Peak Hour</div>
       <strong id="peakHour">-</strong>
     </div>
@@ -109,22 +109,22 @@
 
   <hr>
 
-  <div class="dash-card">
+  <div class="dash-card manager-only">
     <div>Top Selling Today</div>
     <div id="topSellingToday">-</div>
   </div>
 
-  <div class="dash-card">
+  <div class="dash-card manager-only">
     <div>Top Selling This Month</div>
     <div id="topSellingMonth">点 View All Sales 查看</div>
   </div>
 
-  <div class="dash-card">
+  <div class="dash-card manager-only">
     <div>All Time Top Selling</div>
     <div id="topSellingAllTime">点 View All Sales → All Time 查看</div>
   </div>
 
-  <button id="openSalesBtn">View All Sales</button>
+  <button id="openSalesBtn" class="manager-only">View All Sales</button>
 </div>
 
 <div id="modifierModal" class="modifier-modal">

@@ -266,6 +266,26 @@ async function uploadProductPhoto(file,productId){
 }
 
 // ---------- PRODUCTS ----------
+// 把整份菜单合并成一份文档，顾客打开点餐页只读 1 次，不用再读每一个商品
+async function syncMenu(){
+  if(!["owner","manager"].includes(currentStaffRole)) return;
+  try{
+    const items = [...productCache.values()].map(product=>{
+      const { createdAt, updatedAt, ...rest } = product;
+      return rest;
+    });
+    await setDoc(doc(db,"menu","current"), { items, updatedAt:serverTimestamp() });
+  }catch(error){
+    console.error("菜单同步失败",error);
+  }
+}
+
+async function ensureMenu(){
+  if(!["owner","manager"].includes(currentStaffRole)) return;
+  const snapshot = await getDoc(doc(db,"menu","current"));
+  if(!snapshot.exists()) await syncMenu();
+}
+
 async function loadProducts(force=false){
   let productList;
   if(!force && productCache.size){
@@ -276,6 +296,7 @@ async function loadProducts(force=false){
     snapshot.forEach(docSnap=>{ productList.push({id:docSnap.id,...docSnap.data()}); });
     productList.sort((a,b)=> Number(a.sort ?? 9999999999999) - Number(b.sort ?? 9999999999999) );
     productCache = new Map(productList.map(product=>[product.id,product]));
+    if(force) syncMenu();   // 新增、修改、删除、排序、Sold Out 之后更新顾客看到的菜单
   }
 
   const visibleProducts = productList.filter(product=>{
@@ -956,7 +977,7 @@ if($("closeConfirmBtn")){
       });
       hide("closeDayModal");
       alert("Day Closed ✅");
-      loadClosingHistory();
+      closingsLoadedAt = 0;   // 下次打开 Monthly Revenue 才重新读取
       loadDashboard();
     }catch(error){
       console.error(error);
@@ -990,8 +1011,18 @@ function renderClosingCards(list){
   return html;
 }
 
+let closingsLoadedAt = 0;
+
+// 结账记录只在打开 Monthly Revenue 时才读取，5 分钟内不重复读取，并且只读最近 2 年
+async function ensureClosingHistory(){
+  if(Date.now() - closingsLoadedAt < 5 * 60 * 1000) return;
+  try{ await loadClosingHistory(); }catch(error){ console.error(error); }
+}
+
 async function loadClosingHistory(){
-  const snapshot = await getDocs(collection(db, "closings"));
+  const since = new Date(); since.setFullYear(since.getFullYear() - 2);
+  const snapshot = await getDocs(query(collection(db, "closings"), where("time",">=",since)));
+  closingsLoadedAt = Date.now();
   let closings = [];
   snapshot.forEach((docSnap)=>{ closings.push({ id: docSnap.id, ...docSnap.data() }); });
   closings.sort((a, b)=> toDate(b.time) - toDate(a.time));
@@ -1055,7 +1086,7 @@ window.deleteClosing = async function(id){
   loadClosingHistory();
 };
 
-if($("openMonthlyBtn")){ $("openMonthlyBtn").addEventListener("click", () => show("monthlyModal")); }
+if($("openMonthlyBtn")){ $("openMonthlyBtn").addEventListener("click", () => { show("monthlyModal"); ensureClosingHistory(); }); }
 if($("closeMonthlyBtn")){ $("closeMonthlyBtn").addEventListener("click", () => hide("monthlyModal")); }
 
 window.openMonthlyReport = async function(monthValue, monthLabel) {
@@ -1524,15 +1555,15 @@ async function startPOSForStaff(user){
   const allowedRoles = ["owner", "manager", "cashier"];
   if(staff.active !== true || !allowedRoles.includes(staff.role)){ await signOut(auth); alert("This staff account is inactive."); return; }
   currentStaffRole = staff.role;
+  document.body.classList.toggle("is-cashier", staff.role === "cashier");
   currentStaffName = String(staff.name || (user.email || "").split("@")[0] || "Staff");
   hide("staffLoginModal");
 
   if(appStarted){ return; }
   appStarted = true;
 
-  loadProducts();
+  loadProducts().then(ensureMenu).catch(error=>console.error(error));
   loadDashboard();
-  loadClosingHistory();
   startPendingOrdersListener();
   startPreparingListener();
   await loadStoreStatus();

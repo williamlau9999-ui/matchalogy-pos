@@ -807,3 +807,13 @@ button{
 .receipt-customer{ margin:10px 0; padding:10px; border-radius:10px; background:#f5f5f5; text-align:left; line-height:1.7; overflow-wrap:anywhere; }
 
 .delivery-tag{ margin-top:10px; padding:8px 10px; border-radius:10px; background:#dff0ff; color:#0b4a7a; font-weight:700; line-height:1.5; overflow-wrap:anywhere; }
+
+/* cashier 只保留点单、收款、QR 订单和结账；其余入口隐藏 */
+body.is-cashier .manager-only,
+body.is-cashier .small-btn.edit,
+body.is-cashier .small-btn.delete,
+body.is-cashier .drag-handle,
+body.is-cashier #receiptEditBtn,
+body.is-cashier #receiptDeleteBtn{
+  display:none !important;
+}
