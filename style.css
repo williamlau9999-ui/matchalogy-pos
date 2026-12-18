@@ -805,3 +805,5 @@ button{
 
 #receiptModal .modifier-box{ max-height:90vh; overflow-y:auto; }
 .receipt-customer{ margin:10px 0; padding:10px; border-radius:10px; background:#f5f5f5; text-align:left; line-height:1.7; overflow-wrap:anywhere; }
+
+.delivery-tag{ margin-top:10px; padding:8px 10px; border-radius:10px; background:#dff0ff; color:#0b4a7a; font-weight:700; line-height:1.5; overflow-wrap:anywhere; }

@@ -7,7 +7,7 @@
   <title>Matchalogy Order</title>
   <link rel="icon" href="./logo.png">
   <link rel="apple-touch-icon" href="./logo.png">
-  <link rel="stylesheet" href="./customer.css?v=3">
+  <link rel="stylesheet" href="./customer.css?v=4">
 </head>
 <body>
 
@@ -111,8 +111,19 @@
       <strong>RM <span id="customerTotal">0.00</span></strong>
     </div>
 
+    <div class="fulfillment-switch" role="group" aria-label="Pick up or delivery">
+      <button type="button" id="pickupBtn" class="active">Pick Up<small>自取</small></button>
+      <button type="button" id="deliveryBtn">Delivery<small>需要跑腿</small></button>
+    </div>
+
+    <div id="deliveryInfo" class="delivery-info" hidden>
+      <label for="deliveryAddress">Delivery Address 送达地址</label>
+      <textarea id="deliveryAddress" maxlength="200" placeholder="楼层 / 单位 / 公司名 / 路名，写清楚方便 runner 找到你"></textarea>
+      <p>🛵 Runner fee 由顾客承担，我们会在 WhatsApp 通知费用，确认后才安排。<br>Runner fee is paid by the customer. We will confirm the fee with you on WhatsApp before dispatching.</p>
+    </div>
+
     <div class="customer-details">
-      <label for="customerName">Pickup Name</label>
+      <label for="customerName">Name 姓名</label>
       <input id="customerName" maxlength="50" placeholder="Your name" autocomplete="name">
 
       <label for="customerPhone">Phone Number</label>
@@ -129,7 +140,7 @@
     <button id="submitCustomerOrderBtn">Submit Order</button>
 
     <p class="payment-notice">
-      Please pay at the counter after submitting.
+      Pick Up: pay at the counter. Delivery: pay food + runner fee after we confirm.
     </p>
 
   </div>
@@ -165,6 +176,6 @@
   </div>
 </div>
 
-<script type="module" src="./customer.js?v=3"></script>
+<script type="module" src="./customer.js?v=4"></script>
 </body>
 </html>

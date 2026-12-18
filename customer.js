@@ -72,6 +72,7 @@ let currentUser = null;
 let submitting = false;
 let storeOpen = true;
 let orderStatusUnsubscribe = null;
+let fulfillment = "pickup";
 
 function $(id){ return document.getElementById(id); }
 
@@ -553,6 +554,16 @@ function listenToSubmittedOrder(orderRef){
   });
 }
 
+function setFulfillment(value){
+  fulfillment = value === "delivery" ? "delivery" : "pickup";
+  $("pickupBtn")?.classList.toggle("active", fulfillment === "pickup");
+  $("deliveryBtn")?.classList.toggle("active", fulfillment === "delivery");
+  const info = $("deliveryInfo");
+  if(info) info.hidden = fulfillment !== "delivery";
+}
+$("pickupBtn")?.addEventListener("click",()=>setFulfillment("pickup"));
+$("deliveryBtn")?.addEventListener("click",()=>setFulfillment("delivery"));
+
 async function submitCustomerOrder(){
   if(submitting) return;
   if(!currentUser){
@@ -584,6 +595,13 @@ async function submitCustomerOrder(){
   if(!/^\d{10,11}$/.test(customerPhone)){
     alert("请输入 10 至 11 位电话号码。\nPlease enter a 10-11 digit phone number.");
     if($("customerPhone")) $("customerPhone").focus();
+    return;
+  }
+
+  const deliveryAddress = fulfillment === "delivery" ? safeText($("deliveryAddress")?.value, 200) : "";
+  if(fulfillment === "delivery" && deliveryAddress.length < 8){
+    alert("请填写完整的送达地址。\nPlease enter your full delivery address.");
+    if($("deliveryAddress")) $("deliveryAddress").focus();
     return;
   }
 
@@ -627,6 +645,8 @@ async function submitCustomerOrder(){
       customerOrderNo,
       customerName,
       customerPhone,
+      fulfillment,
+      deliveryAddress,
       note:orderNote,
       items:orderItems,
       estimatedTotal,
@@ -638,6 +658,8 @@ async function submitCustomerOrder(){
     // ⚠️ 记得换成你的 WhatsApp 接收号码！ (包含国家代码，无 + 号，如 60167019669)
     const whatsappNumber = "60167019669"; 
     let waMessage = `*新订单 #${customerOrderNo}*\n`;
+    waMessage += `*方式:* ${fulfillment === "delivery" ? "🛵 外送 Delivery (runner fee 顾客承担)" : "🚶 自取 Pick Up"}\n`;
+    if(fulfillment === "delivery") waMessage += `*送达地址:* ${deliveryAddress}\n`;
     waMessage += `*顾客姓名:* ${customerName}\n`;
     if(customerPhone) waMessage += `*联络电话:* ${customerPhone}\n`;
     waMessage += `\n*📝 订单内容:*\n`;
@@ -681,6 +703,8 @@ async function submitCustomerOrder(){
     if($("customerName")) $("customerName").value = "";
     if($("customerPhone")) $("customerPhone").value = "";
     if($("customerOrderNote")) $("customerOrderNote").value = "";
+    if($("deliveryAddress")) $("deliveryAddress").value = "";
+    setFulfillment("pickup");
     renderCustomerCart();
 
   }catch(error){

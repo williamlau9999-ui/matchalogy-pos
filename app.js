@@ -266,12 +266,17 @@ async function uploadProductPhoto(file,productId){
 }
 
 // ---------- PRODUCTS ----------
-async function loadProducts(){
-  const snapshot = await getDocs(collection(db,"products"));
-  const productList = [];
-  snapshot.forEach(docSnap=>{ productList.push({id:docSnap.id,...docSnap.data()}); });
-  productList.sort((a,b)=> Number(a.sort ?? 9999999999999) - Number(b.sort ?? 9999999999999) );
-  productCache = new Map(productList.map(product=>[product.id,product]));
+async function loadProducts(force=false){
+  let productList;
+  if(!force && productCache.size){
+    productList = [...productCache.values()];   // 切换分类不用重新读取
+  }else{
+    const snapshot = await getDocs(collection(db,"products"));
+    productList = [];
+    snapshot.forEach(docSnap=>{ productList.push({id:docSnap.id,...docSnap.data()}); });
+    productList.sort((a,b)=> Number(a.sort ?? 9999999999999) - Number(b.sort ?? 9999999999999) );
+    productCache = new Map(productList.map(product=>[product.id,product]));
+  }
 
   const visibleProducts = productList.filter(product=>{
     const category = String(product.category || "").toLowerCase();
@@ -352,7 +357,7 @@ function bindProductActions(){
       const product = productCache.get(button.dataset.delete);
       if(!product || !confirm("Delete this product?")) return;
       await deleteDoc(doc(db,"products",button.dataset.delete));
-      loadProducts();
+      loadProducts(true);
     });
   });
 
@@ -400,6 +405,7 @@ function initSortable(){
         const id = cards[i].dataset.id;
         await updateDoc(doc(db,"products",id), { sort:i });
       }
+      await loadProducts(true);
     }
   });
 }
@@ -576,7 +582,7 @@ if($("saveBtn")){
       if(!editingId){ productData.sort = Date.now(); productData.createdAt = serverTimestamp(); }
       await setDoc(productRef,productData,{merge:true});
       alert(editingId ? "Updated ✅" : "Added ✅");
-      editingId = null; hide("productModal"); await loadProducts();
+      editingId = null; hide("productModal"); await loadProducts(true);
     }catch(error){
       console.error(error); alert(error.message || "Unable to save this product.");
     }finally{
@@ -640,58 +646,66 @@ function renderFullSales(data){
   `).join("");
 }
 
-async function loadDashboard(){
-  const q = query(collection(db,"orders"), orderBy("time","desc"));
-  const snapshot = await getDocs(q);
-  let revenue = 0; let count = 0; let discountTotal = 0;
-  let topToday = {}; let topMonth = {}; let topAllTime = {};
-  let hourlySales = {}; let ordersHTML = "";
+let todayUnsubscribe = null;
+let todayKey = "";
+
+function startOfToday(){ const d = new Date(); d.setHours(0,0,0,0); return d; }
+
+// 只监听"今天"的订单：第一次读今天的订单，之后只读有变动的那几张，不再重复读全部
+function startTodayListener(){
+  if(todayUnsubscribe){ todayUnsubscribe(); }
+  todayKey = dayKey();
+  const q = query(collection(db,"orders"), where("time",">=",startOfToday()));
+  todayUnsubscribe = onSnapshot(q, snapshot=>{
+    const orders = [];
+    snapshot.forEach(docSnap=>{ orders.push({ id:docSnap.id, order:docSnap.data() }); });
+    orders.sort((a,b)=> toDate(b.order.time) - toDate(a.order.time));
+    renderToday(orders);
+  }, error=>{
+    console.error(error);
+    setHTML("ordersList","<p>无法读取订单（可能是今天的读取额度已用完）。</p>");
+  });
+}
+
+// 旧代码里收款后会调用 loadDashboard()，现在数据是实时更新的，这里只确保监听已开启
+function loadDashboard(){ if(!todayUnsubscribe) startTodayListener(); }
+
+setInterval(()=>{ if(todayUnsubscribe && dayKey() !== todayKey) startTodayListener(); },60000);
+
+function renderToday(orders){
+  let revenue = 0; let discountTotal = 0;
+  let topToday = {}; let hourlySales = {}; let ordersHTML = "";
   recentOrders.clear();
-  const today = new Date().toDateString();
-  const now = new Date();
 
-  snapshot.forEach((docSnap)=>{
-    const order = docSnap.data();
+  orders.forEach(({id,order})=>{
     const orderDate = toDate(order.time);
-    const hour = orderDate.getHours();
-    const slot = Math.floor(hour / 2) * 2;
+    const slot = Math.floor(orderDate.getHours() / 2) * 2;
     hourlySales[slot] = (hourlySales[slot] || 0) + (Number(order.total) || 0);
+    revenue += Number(order.total) || 0;
+    discountTotal += Number(order.discount) || 0;
+    (order.items || []).forEach(item=>{ topToday[item.name] = (topToday[item.name] || 0) + (Number(item.qty) || 0); });
+    recentOrders.set(id, order);
 
-    order.items.forEach(item=>{ topAllTime[item.name] = (topAllTime[item.name] || 0) + (Number(item.qty) || 0); });
-
-    if(orderDate.getMonth() === now.getMonth() && orderDate.getFullYear() === now.getFullYear()){
-      order.items.forEach(item=>{ topMonth[item.name] = (topMonth[item.name] || 0) + (Number(item.qty) || 0); });
-    }
-
-    if(orderDate.toDateString() === today){
-      revenue += Number(order.total) || 0; count += 1; discountTotal += Number(order.discount) || 0;
-      order.items.forEach(item=>{ topToday[item.name] = (topToday[item.name] || 0) + (Number(item.qty) || 0); });
-      recentOrders.set(docSnap.id, order);
-
-      ordersHTML += `
-        <div class="order-card">
-          <div class="order-header" onclick="openOrderReceipt('${docSnap.id}')">
-            <div><span class="order-no">${order.orderNo ? "#" + order.orderNo : ""}</span> <span class="order-clock">${orderDate.toLocaleTimeString()}</span></div>
-            <div>RM ${money(order.total)}</div>
-          </div>
+    ordersHTML += `
+      <div class="order-card">
+        <div class="order-header" onclick="openOrderReceipt('${id}')">
+          <div><span class="order-no">${order.orderNo ? "#" + order.orderNo : ""}</span> <span class="order-clock">${orderDate.toLocaleTimeString()}</span></div>
+          <div>RM ${money(order.total)}</div>
         </div>
-      `;
-    }
+      </div>
+    `;
   });
 
-  setText("todayRevenue",money(revenue)); setText("todayOrders",count); setText("todayDiscount",money(discountTotal));
+  setText("todayRevenue",money(revenue)); setText("todayOrders",orders.length); setText("todayDiscount",money(discountTotal));
   setHTML("ordersList",ordersHTML);
   setHTML("topSellingToday", renderTopSelling(topToday));
-  setHTML("topSellingMonth", renderTopSelling(topMonth));
-  setHTML("topSellingAllTime", renderTopSelling(topAllTime));
 
-  fullMonthSales = topMonth; fullAllTimeSales = topAllTime;
   const peak = Object.entries(hourlySales).sort((a,b)=>b[1]-a[1])[0];
-  if(peak && $("peakHour")){
+  if(peak){
     const startHour = Number(peak[0]);
-    const endHour = startHour + 2;
-    const timeRangeString = `${startHour.toString().padStart(2, '0')}:00 - ${endHour.toString().padStart(2, '0')}:00`;
-    setText("peakHour", timeRangeString);
+    setText("peakHour", `${String(startHour).padStart(2,"0")}:00 - ${String(startHour + 2).padStart(2,"0")}:00`);
+  }else{
+    setText("peakHour","-");
   }
 }
 
@@ -758,6 +772,7 @@ function showReceipt(order,orderId=null){
       ${isQR ? `
         <div class="receipt-customer">
           <strong>QR Order ${escapeHTML(order.customerOrderNo || "")}</strong><br>
+          ${order.fulfillment === "delivery" ? `🛵 <strong>DELIVERY</strong> (runner fee 顾客承担)<br>地址: ${escapeHTML(order.deliveryAddress || "-")}<br>` : ""}
           姓名: ${escapeHTML(order.customerName || "-")}<br>
           电话: ${escapeHTML(order.customerPhone || "-")}<br>
           下单时间: ${order.customerOrderedAt ? toDate(order.customerOrderedAt).toLocaleString() : "-"}
@@ -849,7 +864,7 @@ function updateCloseDiff(){
 
 async function openCloseModal(){
   const today = new Date().toDateString();
-  const snapshot = await getDocs(collection(db,"orders"));
+  const snapshot = await getDocs(query(collection(db,"orders"), where("time",">=",startOfToday())));
   const data = { date:today, revenue:0, discount:0, orders:0, cash:0, tng:0, shopee:0 };
   const byStaff = {};
 
@@ -1015,8 +1030,10 @@ async function generateMonthlyReport(){
   const monthValue = $("reportMonth").value;
   if(!monthValue) return;
   const [year, month] = monthValue.split("-").map(Number);
+  const rangeStart = new Date(year, month - 1, 1);
+  const rangeEnd = new Date(year, month, 1);
 
-  const closingsSnap = await getDocs(collection(db, "closings"));
+  const closingsSnap = await getDocs(query(collection(db, "closings"), where("time",">=",rangeStart), where("time","<",rangeEnd)));
   let revenue = 0; let totalOrders = 0; let discount = 0;
   let cash = 0; let tng = 0; let shopee = 0;
 
@@ -1033,7 +1050,7 @@ async function generateMonthlyReport(){
     }
   });
 
-  const ordersSnap = await getDocs(collection(db, "orders"));
+  const ordersSnap = await getDocs(query(collection(db, "orders"), where("time",">=",rangeStart), where("time","<",rangeEnd)));
   let top = {};
   ordersSnap.forEach(docSnap=>{
     const order = docSnap.data();
@@ -1263,7 +1280,7 @@ renderSoundButton();
 function startPendingOrdersListener(){
   if(pendingUnsubscribe){ pendingUnsubscribe(); }
   let firstSnapshot = true;
-  pendingUnsubscribe = onSnapshot(collection(db,"pendingOrders"), snapshot=>{
+  pendingUnsubscribe = onSnapshot(query(collection(db,"pendingOrders"), where("status","==","pending")), snapshot=>{
     // 刚打开页面时已经在等的订单不响，之后进来的才响
     const hasNewOrder = !firstSnapshot && snapshot.docChanges().some(change=>change.type === "added" && change.doc.data().status === "pending");
     firstSnapshot = false;
@@ -1273,6 +1290,11 @@ function startPendingOrdersListener(){
     pendingList.sort((a,b)=> toDate(b.createdAt) - toDate(a.createdAt));
     renderPendingOrders(pendingList);
   }, error=>{ console.error(error); setHTML("pendingOrdersList", "<p>Unable to load QR orders.</p>"); });
+}
+
+function fulfillmentHTML(order){
+  if(order.fulfillment !== "delivery") return "";
+  return `<div class="delivery-tag">🛵 DELIVERY · runner fee 顾客承担<br>${escapeHTML(order.deliveryAddress || "")}</div>`;
 }
 
 function renderPendingOrders(list){
@@ -1289,7 +1311,8 @@ function renderPendingOrders(list){
     html += `
       <div class="pending-order-card">
         <div class="pending-order-header"><span>${escapeHTML(order.customerOrderNo || "QR")}</span><span>Est. RM ${money(order.estimatedTotal)}</span></div>
-        <div class="pending-customer">Pickup: <strong>${escapeHTML(order.customerName || "")}</strong>${order.customerPhone ? `<br>Phone: ${escapeHTML(order.customerPhone)}` : ""}</div>
+        ${fulfillmentHTML(order)}
+        <div class="pending-customer">${order.fulfillment === "delivery" ? "Customer" : "Pickup"}: <strong>${escapeHTML(order.customerName || "")}</strong>${order.customerPhone ? `<br>Phone: ${escapeHTML(order.customerPhone)}` : ""}</div>
         <div class="pending-items">${itemsHTML}</div>
         ${order.note ? `<div class="pending-customer">Order Note: ${escapeHTML(order.note)}</div>` : ""}
         <div class="pending-actions">
@@ -1332,6 +1355,7 @@ function renderPreparingOrders(list){
           <span>#${escapeHTML(order.orderNo || "")}${order.customerOrderNo ? ` · ${escapeHTML(order.customerOrderNo)}` : ""}</span>
           <span>${toDate(order.time).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"})}</span>
         </div>
+        ${fulfillmentHTML(order)}
         ${order.customerName || order.customerPhone ? `<div class="pending-customer">${escapeHTML(order.customerName || "")} ${escapeHTML(order.customerPhone || "")}</div>` : ""}
         <div class="pending-items">${itemsHTML}</div>
         ${order.note ? `<div class="prep-note">订单备注: ${escapeHTML(order.note)}</div>` : ""}
@@ -1398,7 +1422,7 @@ window.acceptPendingOrder = async function(id){
         transaction.set(officialOrderRef, {
             orderNo, items:officialItems, subtotal, discount:0, total:subtotal, payment, note: String(pending.note || "").slice(0,300),
             source:"QR", prepStatus:"preparing", staffName:currentStaffName, staffUid:auth.currentUser?.uid || "", customerName: String(pending.customerName || "").slice(0,50), customerPhone: String(pending.customerPhone || "").slice(0,30),
-            customerOrderNo: pending.customerOrderNo || "", customerOrderedAt: pending.createdAt || null, time: serverTimestamp()
+            fulfillment: pending.fulfillment === "delivery" ? "delivery" : "pickup", deliveryAddress: pending.fulfillment === "delivery" ? String(pending.deliveryAddress || "").slice(0,200) : "", customerOrderNo: pending.customerOrderNo || "", customerOrderedAt: pending.createdAt || null, time: serverTimestamp()
         });
         transaction.update(pendingRef, {
             status:"accepted", payment, acceptedAt: serverTimestamp(), officialOrderNo: orderNo, officialOrderId: officialOrderRef.id, finalTotal: subtotal
@@ -1498,6 +1522,7 @@ if($("logoutBtn")){
   $("logoutBtn").addEventListener("click",async()=>{
     if(pendingUnsubscribe){ pendingUnsubscribe(); pendingUnsubscribe = null; }
     if(preparingUnsubscribe){ preparingUnsubscribe(); preparingUnsubscribe = null; }
+    if(todayUnsubscribe){ todayUnsubscribe(); todayUnsubscribe = null; }
     appStarted = false; currentStaffRole = "";
     await signOut(auth);
   });
@@ -1512,44 +1537,52 @@ onAuthStateChanged(auth, async user=>{
   }
 });
 
-// ---------- START (SALES MODAL VIEW) ----------
-if($("openSalesBtn")){
-  $("openSalesBtn").addEventListener("click",()=>{
-    setHTML("allSalesList", renderFullSales(fullMonthSales));
-    if($("showMonthSalesBtn")) $("showMonthSalesBtn").classList.add("active");
-    if($("showAllSalesBtn")) $("showAllSalesBtn").classList.remove("active");
-    show("salesModal");
+// ---------- SALES RANKING（点开才读取，结果缓存 5 分钟）----------
+const rankingLoadedAt = { month:0, all:0 };
+const RANKING_TTL = 5 * 60 * 1000;
+
+async function loadRanking(kind){
+  if(Date.now() - rankingLoadedAt[kind] < RANKING_TTL) return;
+  let source = collection(db,"orders");
+  if(kind === "month"){
+    const now = new Date();
+    source = query(source, where("time",">=",new Date(now.getFullYear(), now.getMonth(), 1)));
+  }
+  const snapshot = await getDocs(source);
+  const totals = {};
+  snapshot.forEach(docSnap=>{
+    (docSnap.data().items || []).forEach(item=>{ totals[item.name] = (totals[item.name] || 0) + (Number(item.qty) || 0); });
   });
+  if(kind === "month"){ fullMonthSales = totals; setHTML("topSellingMonth", renderTopSelling(totals)); }
+  else{ fullAllTimeSales = totals; setHTML("topSellingAllTime", renderTopSelling(totals)); }
+  rankingLoadedAt[kind] = Date.now();
 }
 
-if($("salesSearch")){
-  $("salesSearch").addEventListener("input",()=>{
-    const keyword = getValue("salesSearch").trim().toLowerCase();
-    const source = currentSalesView === "all" ? fullAllTimeSales : fullMonthSales;
-    const filtered = {};
-    Object.entries(source).forEach(([name,qty])=>{
-      if(name.toLowerCase().includes(keyword)){ filtered[name] = qty; }
-    });
-    setHTML("allSalesList", renderFullSales(filtered));
-  });
+function renderSalesList(){
+  const keyword = getValue("salesSearch").trim().toLowerCase();
+  const source = currentSalesView === "all" ? fullAllTimeSales : fullMonthSales;
+  const filtered = {};
+  Object.entries(source).forEach(([name,qty])=>{ if(name.toLowerCase().includes(keyword)) filtered[name] = qty; });
+  setHTML("allSalesList", renderFullSales(filtered));
 }
 
-if($("showMonthSalesBtn")){
-  $("showMonthSalesBtn").addEventListener("click",()=>{
-    currentSalesView = "month";
-    setHTML("allSalesList", renderFullSales(fullMonthSales));
-    $("showMonthSalesBtn").classList.add("active");
-    $("showAllSalesBtn").classList.remove("active");
-  });
+async function showRanking(kind){
+  currentSalesView = kind;
+  if($("showMonthSalesBtn")) $("showMonthSalesBtn").classList.toggle("active", kind === "month");
+  if($("showAllSalesBtn")) $("showAllSalesBtn").classList.toggle("active", kind === "all");
+  setHTML("allSalesList","<div>读取中…</div>");
+  try{
+    await loadRanking(kind);
+  }catch(error){
+    console.error(error);
+    setHTML("allSalesList","<div>读取失败，请稍后再试（可能是今天的读取额度已用完）。</div>");
+    return;
+  }
+  if(currentSalesView === kind) renderSalesList();
 }
 
-if($("showAllSalesBtn")){
-  $("showAllSalesBtn").addEventListener("click",()=>{
-    currentSalesView = "all";
-    setHTML("allSalesList", renderFullSales(fullAllTimeSales));
-    $("showAllSalesBtn").classList.add("active");
-    $("showMonthSalesBtn").classList.remove("active");
-  });
-}
-
+if($("openSalesBtn")){ $("openSalesBtn").addEventListener("click",()=>{ show("salesModal"); showRanking("month"); }); }
+if($("salesSearch")){ $("salesSearch").addEventListener("input",renderSalesList); }
+if($("showMonthSalesBtn")){ $("showMonthSalesBtn").addEventListener("click",()=>showRanking("month")); }
+if($("showAllSalesBtn")){ $("showAllSalesBtn").addEventListener("click",()=>showRanking("all")); }
 if($("closeSalesBtn")){ $("closeSalesBtn").addEventListener("click",()=>{ hide("salesModal"); }); }

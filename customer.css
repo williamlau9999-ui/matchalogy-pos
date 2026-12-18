@@ -490,3 +490,59 @@ textarea{
 .customer-order-status-detail{
   min-height:22px;
 }
+
+.fulfillment-switch{
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:10px;
+  margin-top:18px;
+}
+
+.fulfillment-switch button{
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:2px;
+  padding:12px 8px;
+  border:2px solid #deded9;
+  border-radius:14px;
+  background:#fff;
+  color:#111;
+  font-weight:700;
+}
+
+.fulfillment-switch button small{
+  font-weight:400;
+  color:#777;
+}
+
+.fulfillment-switch button.active{
+  border-color:#111;
+  background:#111;
+  color:#fff;
+}
+
+.fulfillment-switch button.active small{
+  color:#ddd;
+}
+
+.delivery-info{
+  margin-top:16px;
+}
+
+.delivery-info[hidden]{
+  display:none;
+}
+
+.delivery-info label{
+  display:block;
+  margin-bottom:8px;
+  font-weight:700;
+}
+
+.delivery-info p{
+  margin:10px 2px 0;
+  font-size:13px;
+  line-height:1.55;
+  color:#8a5a00;
+}
