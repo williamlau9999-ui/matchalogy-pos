@@ -594,19 +594,47 @@ if($("saveBtn")){
 // ---------- CHECKOUT ----------
 if($("clearCartBtn")){ $("clearCartBtn").addEventListener("click",()=>{ cart = []; renderCart(); }); }
 
-async function checkout(method,cashInfo={}){
-  if(cart.length === 0){ alert("Cart empty"); return; }
-  const orderNo = Date.now().toString().slice(-6);
-  const orderNote = getValue("orderNote");
-  const subtotal = cart.reduce((s,i)=> s + ((Number(i.price) || 0) * (Number(i.qty) || 0)), 0);
-  const discount = Number(getValue("discount")) || 0;
-  const total = Math.max(0, subtotal - discount);
+let checkoutBusy = false;
 
-  const orderData = { orderNo, items:cart, subtotal, discount, total, payment:method, note:orderNote, time:new Date(), prepStatus:"preparing", staffName:currentStaffName, staffUid:auth.currentUser?.uid || "" };
-  await addDoc(collection(db,"orders"), orderData);
-  showReceipt({ ...orderData, ...cashInfo });
-  cart = []; setValue("discount",""); setValue("orderNote","");
-  renderCart(); loadDashboard();
+function setCheckoutButtons(disabled){
+  ["cashBtn","tngBtn","ShopeeBtn"].forEach(id=>{ if($(id)) $(id).disabled = disabled; });
+}
+
+// 随机 6 位订单号（不会让顾客看出今天是第几单）；会避开今天已经用过的号码
+function newOrderNo(){
+  const used = new Set([...recentOrders.values()].map(order=>String(order.orderNo)));
+  let orderNo = "";
+  do{ orderNo = String(100000 + Math.floor(Math.random() * 900000)); }while(used.has(orderNo));
+  return orderNo;
+}
+
+async function checkout(method,cashInfo={}){
+  if(checkoutBusy) return;
+  if(cart.length === 0){ alert("Cart empty"); return; }
+  checkoutBusy = true; setCheckoutButtons(true);
+  try{
+    const orderNote = getValue("orderNote");
+    const subtotal = cart.reduce((s,i)=> s + ((Number(i.price) || 0) * (Number(i.qty) || 0)), 0);
+    const discount = Number(getValue("discount")) || 0;
+    const total = Math.max(0, subtotal - discount);
+
+    const orderNo = newOrderNo();
+    const orderData = { orderNo, items:cart, subtotal, discount, total, payment:method, note:orderNote, time:new Date(), prepStatus:"preparing", staffName:currentStaffName, staffUid:auth.currentUser?.uid || "" };
+    await addDoc(collection(db,"orders"), orderData);
+
+    showReceipt({ ...orderData, ...cashInfo });
+    cart = []; setValue("discount",""); setValue("orderNote","");
+    renderCart(); loadDashboard();
+  }finally{
+    checkoutBusy = false; setCheckoutButtons(false);
+  }
+}
+
+function checkoutWithAlert(method){
+  checkout(method).catch(error=>{
+    console.error(error);
+    alert("订单没有保存成功，购物车还在。请检查网络后再按一次。\n（如果一直失败，可能是 Firebase 额度用完或权限问题。）");
+  });
 }
 
 if($("cashBtn")){ $("cashBtn").addEventListener("click",()=>{
@@ -615,8 +643,8 @@ if($("cashBtn")){ $("cashBtn").addEventListener("click",()=>{
   const discount = Number(getValue("discount")) || 0;
   openCashModal(Math.max(0, subtotal - discount), info=>checkout("Cash",info));
 }); }
-if($("tngBtn")){ $("tngBtn").addEventListener("click",()=>{ checkout("TNG"); }); }
-if($("ShopeeBtn")){ $("ShopeeBtn").addEventListener("click",()=>{ checkout("Shopee"); }); }
+if($("tngBtn")){ $("tngBtn").addEventListener("click",()=>{ checkoutWithAlert("TNG"); }); }
+if($("ShopeeBtn")){ $("ShopeeBtn").addEventListener("click",()=>{ checkoutWithAlert("Shopee"); }); }
 if($("discount")){ $("discount").addEventListener("input",()=>{ renderCart(); }); }
 
 // ---------- CATEGORY TABS ----------
@@ -863,6 +891,10 @@ function updateCloseDiff(){
 }
 
 async function openCloseModal(){
+  if((await getDoc(doc(db,"closings",dayKey()))).exists()){
+    alert("今天已经结账过了。\n如果要重新结账，请先在 Monthly Revenue 里删除今天的结账记录（需要 owner / manager）。");
+    return;
+  }
   const today = new Date().toDateString();
   const snapshot = await getDocs(query(collection(db,"orders"), where("time",">=",startOfToday())));
   const data = { date:today, revenue:0, discount:0, orders:0, cash:0, tng:0, shopee:0 };
@@ -916,13 +948,20 @@ if($("closeConfirmBtn")){
       const countedCash = toCents(getValue("closeCounted")) / 100;
       const expectedCash = (toCents(openingFloat) + toCents(closingData.cash)) / 100;
       const cashDiff = (toCents(countedCash) - toCents(expectedCash)) / 100;
-      await addDoc(collection(db,"closings"), { ...closingData, openingFloat, expectedCash, countedCash, cashDiff, closedBy:currentStaffName, time:new Date() });
+      const closingRef = doc(db,"closings",dayKey());   // 一天只能有一条结账记录
+      const payload = { ...closingData, dayKey:dayKey(), openingFloat, expectedCash, countedCash, cashDiff, closedBy:currentStaffName, time:new Date() };
+      await runTransaction(db, async transaction=>{
+        if((await transaction.get(closingRef)).exists()){ throw new Error("ALREADY_CLOSED"); }
+        transaction.set(closingRef,payload);
+      });
       hide("closeDayModal");
       alert("Day Closed ✅");
       loadClosingHistory();
       loadDashboard();
     }catch(error){
-      console.error(error); alert("结账保存失败，请再试一次。");
+      console.error(error);
+      if(error.message === "ALREADY_CLOSED"){ hide("closeDayModal"); alert("今天已经结账过了，没有重复保存。"); }
+      else{ alert("结账保存失败，请再试一次。"); }
     }finally{
       drawerBusy = false; updateCloseDiff();
     }
@@ -1382,7 +1421,7 @@ window.acceptPendingOrder = async function(id){
 
   const pendingRef = doc(db,"pendingOrders",id);
   const officialOrderRef = doc(collection(db,"orders"));
-  const orderNo = Date.now().toString().slice(-6);
+  const orderNo = newOrderNo();
 
   let finalTotal = 0;
   try{
